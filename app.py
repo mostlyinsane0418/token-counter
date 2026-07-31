@@ -23,8 +23,8 @@ if st.button("Count + Compress"):
  response = client.chat.completions.create(
  model="llama-3.3-70b-versatile",
  messages=[
- {"role": “system", “content": “You are an expert at making AI system prompts shorter without losing meaning. Remove filler, redundancy, and over-explanation. Keep all instructions intact."},
- {"role": “user", “content": f"Compress this system prompt:\n\n{system_prompt}"}
+ {"role": "system", "content": "You are an expert at making AI system prompts shorter without losing meaning. Remove filler, redundancy, and over-explanation. Keep all instructions intact."},
+ {"role": "user", "content": f"Compress this system prompt:\n\n{system_prompt}"}
  ]
  )
  compressed = response.choices[0].message.content
