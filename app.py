@@ -1,34 +1,80 @@
+import logging
+
 import streamlit as st
 import tiktoken
-import os
-from groq import Groq
+from groq import Groq, GroqError
+
+CONTEXT_LIMIT = 131072
+MODEL = "llama-3.3-70b-versatile"
+
+logger = logging.getLogger(__name__)
+
 st.title("Token Counter + Prompt Compressor")
 system_prompt = st.text_area("System prompt", height=150)
 conversation_history = st.text_area("Conversation history", height=100)
 new_message = st.text_area("New message", height=80)
+
+
+def get_api_key():
+    try:
+        return st.secrets["GROQ_API_KEY"]
+    except (KeyError, FileNotFoundError):
+        return None
+
+
+def compress(client, prompt):
+    response = client.chat.completions.create(
+        model=MODEL,
+        messages=[
+            {"role": "system", "content": "You are an expert at making AI system prompts shorter without losing meaning. Remove filler, redundancy, and over-explanation. Keep all instructions intact."},
+            {"role": "user", "content": f"Compress this system prompt:\n\n{prompt}"},
+        ],
+    )
+    if not response.choices:
+        raise ValueError("Groq returned no choices")
+    content = response.choices[0].message.content
+    if not content:
+        raise ValueError("Groq returned an empty completion")
+    return content
+
+
 if st.button("Count + Compress"):
- api_key = st.secrets["GROQ_API_KEY"]
- encoder = tiktoken.get_encoding("cl100k_base")
- system_tokens = len(encoder.encode(system_prompt))
- history_tokens = len(encoder.encode(conversation_history))
- message_tokens = len(encoder.encode(new_message))
- total_tokens = system_tokens + history_tokens + message_tokens
- st.subheader("Token breakdown")
- st.write(f"System prompt: **{system_tokens} tokens**")
- st.write(f"Conversation history: **{history_tokens} tokens**")
- st.write(f"New message: **{message_tokens} tokens**")
- st.write(f"Total: **{total_tokens} tokens** ({round((total_tokens / 131072) * 100, 1)}% of limit)")
- st.subheader("Compressed system prompt")
- client = Groq(api_key=api_key)
- response = client.chat.completions.create(
- model="llama-3.3-70b-versatile",
- messages=[
- {"role": "system", "content": "You are an expert at making AI system prompts shorter without losing meaning. Remove filler, redundancy, and over-explanation. Keep all instructions intact."},
- {"role": "user", "content": f"Compress this system prompt:\n\n{system_prompt}"}
- ]
- )
- compressed = response.choices[0].message.content
- compressed_tokens = len(encoder.encode(compressed))
- saved = system_tokens - compressed_tokens
- st.text_area("Compressed version", value=compressed, height=150)
- st.write(f"Before: **{system_tokens} tokens** → After: **{compressed_tokens} tokens** → Saved: **{saved} tokens**")
+    if not system_prompt.strip():
+        st.warning("Enter a system prompt to count and compress.")
+        st.stop()
+
+    try:
+        encoder = tiktoken.get_encoding("cl100k_base")
+    except Exception:
+        logger.exception("Failed to load the cl100k_base encoding")
+        st.error("Could not load the tokenizer. Check your network connection and refresh the page.")
+        st.stop()
+
+    system_tokens = len(encoder.encode(system_prompt))
+    history_tokens = len(encoder.encode(conversation_history))
+    message_tokens = len(encoder.encode(new_message))
+    total_tokens = system_tokens + history_tokens + message_tokens
+    st.subheader("Token breakdown")
+    st.write(f"System prompt: **{system_tokens} tokens**")
+    st.write(f"Conversation history: **{history_tokens} tokens**")
+    st.write(f"New message: **{message_tokens} tokens**")
+    st.write(f"Total: **{total_tokens} tokens** ({round((total_tokens / CONTEXT_LIMIT) * 100, 1)}% of limit)")
+
+    st.subheader("Compressed system prompt")
+    api_key = get_api_key()
+    if not api_key:
+        st.error("GROQ_API_KEY is not configured. Add it to .streamlit/secrets.toml to enable compression.")
+        st.stop()
+
+    try:
+        client = Groq(api_key=api_key)
+        compressed = compress(client, system_prompt)
+    except (GroqError, ValueError) as exc:
+        logger.exception("Groq compression request failed")
+        st.error(f"Compression failed: {exc}")
+        st.stop()
+
+    compressed_tokens = len(encoder.encode(compressed))
+    saved = system_tokens - compressed_tokens
+    st.text_area("Compressed version", value=compressed, height=150)
+    st.write(f"Before: **{system_tokens} tokens** → After: **{compressed_tokens} tokens** → Saved: **{saved} tokens**")
