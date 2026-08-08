@@ -1,11 +1,7 @@
-"""Token counting and prompt compression logic used by the Streamlit app."""
-
-from dataclasses import dataclass
-
 import tiktoken
 from groq import Groq
 
-DEFAULT_ENCODING = "cl100k_base"
+ENCODING_NAME = "cl100k_base"
 CONTEXT_LIMIT = 131072
 MAX_INPUT_CHARS = 100000
 COMPRESSION_MODEL = "llama-3.3-70b-versatile"
@@ -18,60 +14,46 @@ COMPRESSION_INSTRUCTIONS = (
 )
 
 
-@dataclass(frozen=True)
-class TokenBreakdown:
-    system: int
-    history: int
-    message: int
-
-    @property
-    def total(self) -> int:
-        return self.system + self.history + self.message
-
-
-@dataclass(frozen=True)
-class CompressionResult:
-    text: str
-    before: int
-    after: int
-
-    @property
-    def saved(self) -> int:
-        return self.before - self.after
-
-
-def get_encoder(encoding_name: str = DEFAULT_ENCODING):
+def get_encoder(encoding_name=ENCODING_NAME):
     return tiktoken.get_encoding(encoding_name)
 
 
-def count_tokens(encoder, text: str | None) -> int:
+def count_tokens(text, encoder=None):
+    encoder = encoder or get_encoder()
     return len(encoder.encode(text or ""))
 
 
-def build_breakdown(
-    encoder,
-    system_prompt: str | None,
-    conversation_history: str | None,
-    new_message: str | None,
-) -> TokenBreakdown:
-    return TokenBreakdown(
-        system=count_tokens(encoder, system_prompt),
-        history=count_tokens(encoder, conversation_history),
-        message=count_tokens(encoder, new_message),
+def count_tokens_for(texts, encoder=None):
+    encoder = encoder or get_encoder()
+    return {label: count_tokens(text, encoder) for label, text in texts.items()}
+
+
+def limit_percentage(total_tokens, context_limit=CONTEXT_LIMIT):
+    return round((total_tokens / context_limit) * 100, 1)
+
+
+def format_token_count(label, tokens):
+    return f"{label}: **{tokens} tokens**"
+
+
+def format_total(total_tokens, context_limit=CONTEXT_LIMIT):
+    percentage = limit_percentage(total_tokens, context_limit)
+    return f"Total: **{total_tokens} tokens** ({percentage}% of limit)"
+
+
+def format_savings(before_tokens, after_tokens):
+    saved = before_tokens - after_tokens
+    return (
+        f"Before: **{before_tokens} tokens** → After: **{after_tokens} tokens** "
+        f"→ Saved: **{saved} tokens**"
     )
 
 
-def limit_percentage(total_tokens: int, limit: int = CONTEXT_LIMIT) -> float:
-    if limit <= 0:
-        raise ValueError("limit must be positive")
-    return round((total_tokens / limit) * 100, 1)
-
-
-def build_client(api_key: str) -> Groq:
+def build_client(api_key):
     return Groq(api_key=api_key)
 
 
-def compress_prompt(client, system_prompt: str, model: str = COMPRESSION_MODEL) -> str:
+def compress_prompt(client, system_prompt, model=COMPRESSION_MODEL):
     response = client.chat.completions.create(
         model=model,
         messages=[
@@ -86,17 +68,3 @@ def compress_prompt(client, system_prompt: str, model: str = COMPRESSION_MODEL) 
         ],
     )
     return response.choices[0].message.content
-
-
-def compress_system_prompt(
-    client,
-    encoder,
-    system_prompt: str,
-    model: str = COMPRESSION_MODEL,
-) -> CompressionResult:
-    compressed = compress_prompt(client, system_prompt, model=model)
-    return CompressionResult(
-        text=compressed,
-        before=count_tokens(encoder, system_prompt),
-        after=count_tokens(encoder, compressed),
-    )
