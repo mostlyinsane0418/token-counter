@@ -101,7 +101,7 @@ def test_compress_prompt_sends_expected_request():
     system_message, user_message = call["messages"]
     assert system_message == {"role": "system", "content": COMPRESSION_INSTRUCTIONS}
     assert user_message["role"] == "user"
-    assert user_message["content"].endswith("verbose prompt")
+    assert "<prompt>\nverbose prompt\n</prompt>" in user_message["content"]
 
 
 def test_compress_prompt_honours_model_override():
