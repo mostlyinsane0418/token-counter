@@ -1,8 +1,14 @@
 import streamlit as st
-import tiktoken
 from groq import Groq
+from token_utils import (
+    count_tokens,
+    count_tokens_for,
+    format_savings,
+    format_token_count,
+    format_total,
+    get_encoder,
+)
 
-MODEL_CONTEXT_LIMIT = 131072
 MAX_INPUT_CHARS = 100000
 
 st.title("Token Counter + Prompt Compressor")
@@ -18,19 +24,20 @@ if st.button("Count + Compress"):
     except (KeyError, FileNotFoundError):
         st.error("GROQ_API_KEY is not configured. Add it to Streamlit secrets.")
         st.stop()
-    encoder = tiktoken.get_encoding("cl100k_base")
-    system_tokens = len(encoder.encode(system_prompt))
-    history_tokens = len(encoder.encode(conversation_history))
-    message_tokens = len(encoder.encode(new_message))
-    total_tokens = system_tokens + history_tokens + message_tokens
-    st.subheader("Token breakdown")
-    st.write(f"System prompt: **{system_tokens} tokens**")
-    st.write(f"Conversation history: **{history_tokens} tokens**")
-    st.write(f"New message: **{message_tokens} tokens**")
-    st.write(
-        f"Total: **{total_tokens} tokens** "
-        f"({round((total_tokens / MODEL_CONTEXT_LIMIT) * 100, 1)}% of limit)"
+    encoder = get_encoder()
+    counts = count_tokens_for(
+        {
+            "System prompt": system_prompt,
+            "Conversation history": conversation_history,
+            "New message": new_message,
+        },
+        encoder,
     )
+    total_tokens = sum(counts.values())
+    st.subheader("Token breakdown")
+    for label, tokens in counts.items():
+        st.write(format_token_count(label, tokens))
+    st.write(format_total(total_tokens))
     st.subheader("Compressed system prompt")
     client = Groq(api_key=api_key)
     try:
@@ -57,10 +64,6 @@ if st.button("Count + Compress"):
         st.error("Compression request failed. Please try again later.")
         st.stop()
     compressed = response.choices[0].message.content
-    compressed_tokens = len(encoder.encode(compressed))
-    saved = system_tokens - compressed_tokens
+    compressed_tokens = count_tokens(compressed, encoder)
     st.text_area("Compressed version", value=compressed, height=150)
-    st.write(
-        f"Before: **{system_tokens} tokens** → After: **{compressed_tokens} tokens** "
-        f"→ Saved: **{saved} tokens**"
-    )
+    st.write(format_savings(counts["System prompt"], compressed_tokens))
